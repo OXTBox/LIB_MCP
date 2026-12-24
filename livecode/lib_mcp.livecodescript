@@ -162,6 +162,11 @@ function DevServer.Running
    return sDev["port"] is not empty
 end DevServer.Running
 
+-- the number it listens on; empty when off
+function DevServer.Port
+   return sDev["port"]
+end DevServer.Port
+
 function DevServer.NewToken
    local tChars, tToken
    put "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" into tChars
