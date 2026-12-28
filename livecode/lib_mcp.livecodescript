@@ -254,6 +254,7 @@ on DevServer.Handle pSocket, pBody
             put DevServer.Run(pBody, bInServer, tTarget) into tOut
             break
          case "/eval"
+            put word 1 to -1 of pBody into pBody      -- value() takes no line end after an expression (ticket 0115)
             if bInServer then
                put DevServer.Eval(pBody) into tOut
             else
