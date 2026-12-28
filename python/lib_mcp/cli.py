@@ -79,12 +79,18 @@ def main(argv=None):
                 print(('%s: ' % f if len(a.args) > 1 else '') + text.strip())
                 bad += 0 if (ok and text.startswith('COMPILES OK')) else 1
             return 1 if bad else 0
+        # read the code BEFORE pick(): starting the standalone runs Windows programs that would swallow stdin
+        text = None
+        if a.command in ('run', 'eval'):
+            text = sys.stdin.read() if a.args == ['-'] else ' '.join(a.args)
+            if not text.strip():
+                print('lcmcp %s: no code was given, nothing ran' % a.command, file=sys.stderr)
+                return 2
         c = pick(a)
         if a.command == 'ping':
             print(c.ping())
             return 0
         if a.command in ('run', 'eval'):
-            text = sys.stdin.read() if a.args == ['-'] else ' '.join(a.args)
             ok, out = (c.run if a.command == 'run' else c.eval)(text, in_server=a.server)
         elif a.command == 'snap':
             ok, out = c.snap(a.args[0] if a.args else None)
