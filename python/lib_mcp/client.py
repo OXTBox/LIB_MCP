@@ -114,7 +114,7 @@ class Client:
     def running_copies():
         """image names of the standalone copies running now (Windows' tasklist)"""
         try:
-            r = subprocess.run(['tasklist.exe'], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(['tasklist.exe'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             return None
         return [l.split()[0] for l in r.stdout.splitlines() if l.lower().startswith('xt3d_mcp')]
@@ -149,7 +149,7 @@ class Client:
         if len(others) >= MAX_COPIES:
             raise NotRunning('Refusing to start %s: %d standalone copies are already running (%s).'
                              % (name, len(others), ', '.join(others)))
-        subprocess.run(['taskkill.exe', '/IM', name, '/F'], capture_output=True)
+        subprocess.run(['taskkill.exe', '/IM', name, '/F'], stdin=subprocess.DEVNULL, capture_output=True)
         time.sleep(1)
         # fire and forget: `start` does not return while the started copy holds the console, and captured
         # pipes would be inherited too. The token file (waited for below) says the copy is up.
@@ -167,7 +167,7 @@ class Client:
     def kill_slot(cls, slot):
         """end copy `slot` and drop its token (the only way a copy is ended from here)"""
         name = 'xt3d_MCP.exe' if slot == 0 else 'xt3d_MCP_%d.exe' % slot
-        subprocess.run(['taskkill.exe', '/IM', name, '/F'], capture_output=True, timeout=60)
+        subprocess.run(['taskkill.exe', '/IM', name, '/F'], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         try:
             os.remove(os.path.join(RUNTIME, 'devtoken_%d.txt' % (STANDALONE_PORT + slot)))
         except OSError:
