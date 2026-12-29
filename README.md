@@ -56,6 +56,14 @@ tools/lcmcp harvest Stack.livecode   # stack file -> XTJSON folder (needs LIB_XT
 
 Or install the package: `pip install -e python/` gives `lcmcp`, `lcmcp-server`, `lcmcp-ask`.
 
+## An installed Vibecode3D in LM Studio
+
+`python/lib_mcp/vibecode3d_mcp.py` (Python 3, nothing else) turns the AI port of the Vibecode3D Library into tools: list, open, close, read, copy, change and
+write games, their errors, a picture. In the Library: AI port, "Copy for LM Studio", and paste that into LM Studio's mcp.json; the steps stand there.
+It reaches the Library (8771, or `--port N`) and the game that it opened (the next number). It writes only in the user's own games folder, saves only what
+compiles, and keeps the script before. A 4B model that can use tools (spark-x2.6-4b) opened, copied, changed and wrote small games with it, 29 Dec 2026,
+through LM Studio's local server.
+
 ## MCP (LM Studio, Claude Desktop)
 
 `python/lib_mcp/mcp_server.py`, with tool packs from other libraries via `--tools pack.py`.
