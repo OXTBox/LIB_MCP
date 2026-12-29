@@ -10,6 +10,8 @@ Tool packs add library-specific tools. A pack is a Python file defining
     TOOLS = [(name, function(args) -> str or MCP content list, description, json_schema), ...]
 It may import lib_mcp.client. Example: xt3d's mcp/xt3d_tools.py.
 
+An installed Vibecode3D has its own: vibecode3d_mcp.py, beside this file. This one is for the xTalk IDE.
+
 LM Studio (C:\\Users\\<you>\\.cache\\lm-studio\\mcp.json):
   {"mcpServers": {"livecode": {"command": "wsl.exe", "args": ["-d", "Ubuntu", "-e", "python3",
      "/home/<you>/projects/LIB_MCP/python/lib_mcp/mcp_server.py",
@@ -133,7 +135,10 @@ def reply(id_, result=None, error=None):
     sys.stdout.flush()
 
 
-def serve(tools):
+def serve(tools, name='lib_mcp', instructions='Tools for LiveCode 9.6.3. Call livecode_primer before writing LiveCode '
+                                              'Script, and livecode_compile on what you write.'):
+    if hasattr(sys.stdin, 'reconfigure'):      # Windows' Python reads a pipe in the PC's old code page; MCP is UTF-8
+        sys.stdin.reconfigure(encoding='utf-8', errors='replace')
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -145,9 +150,8 @@ def serve(tools):
         method, id_ = msg.get('method'), msg.get('id')
         if method == 'initialize':
             reply(id_, {'protocolVersion': (msg.get('params') or {}).get('protocolVersion') or '2024-11-05',
-                        'capabilities': {'tools': {}}, 'serverInfo': {'name': 'lib_mcp', 'version': '0.1.0'},
-                        'instructions': 'Tools for LiveCode 9.6.3. Call livecode_primer before writing LiveCode '
-                                        'Script, and livecode_compile on what you write.'})
+                        'capabilities': {'tools': {}}, 'serverInfo': {'name': name, 'version': '0.1.0'},
+                        'instructions': instructions})
         elif method == 'tools/list':
             reply(id_, {'tools': [{'name': n, 'description': d, 'inputSchema': s} for n, _, d, s in tools]})
         elif method == 'tools/call':

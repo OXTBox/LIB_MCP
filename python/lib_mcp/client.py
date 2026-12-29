@@ -83,7 +83,8 @@ class Client:
             cmd += ['-X', 'POST', '-H', 'Expect:', '-H', 'Content-Type: text/plain; charset=utf-8', '--data-binary', '@-']
         cmd.append('http://127.0.0.1:%d%s' % (port, route))
         try:
-            r = subprocess.run(cmd, input=(body or '').encode('utf-8'), capture_output=True, timeout=timeout + 5)
+            r = subprocess.run(cmd, input=(body or '').encode('utf-8'), capture_output=True, timeout=timeout + 5,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))     # Windows: no black window at each call
         except (OSError, subprocess.TimeoutExpired) as e:
             raise NotRunning(self._not_running_text()) from e
         out = r.stdout.decode('utf-8', 'replace').replace('\r', '')
