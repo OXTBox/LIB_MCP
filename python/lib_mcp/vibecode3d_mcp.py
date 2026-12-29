@@ -23,16 +23,15 @@ from lib_mcp.mcp_server import call_tool, schema, serve
 
 PORT = 8771                 # the Library's; main() sets it
 MOST = 6000                 # letters in one answer: a small model has room for about 8000 tokens in all
-COMMON = os.path.dirname(os.path.dirname(client.LIB_DIR + os.sep))      # .../Vibecode3D Common
-KIT = os.path.join(COMMON, 'Vibecode3D', 'LiveCode_Claude_Kit', 'kit', 'docs', 'game-cards.md')
+GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vibecode3d_guide.md')
 OFF = ('Vibecode3D does not answer on port %d. You cannot fix this. Tell the user: open the Vibecode3D Library, '
        'click "AI port", then "Turn on". After that, try again.')
 INSTRUCTIONS = ('Tools for Vibecode3D, a program with small 3D games written in xTalk. Use the tools yourself; do not tell '
                 'the user to do these things by hand. Start with list_games. To change a game that came with Vibecode3D: '
-                'copy_game, read_game, change_game, open_game, game_errors.')
+                'copy_game, read_game, change_game, open_game, game_errors. For a new game: game_guide, write_game, open_game.')
 
 
-class Refused(ValueError):
+class Refused(NotRunning):
     """what the model asked for cannot be done; the text says what to do instead"""
 
 
@@ -60,6 +59,19 @@ def opened():
         return None
     m = re.search(r'\| target (.*?) open: ', text)
     return m.group(1) if ok and m else None
+
+
+PAUSED = (' It is paused: another window is in front, or its pause menu is open. Tell the user to click in the game to play it; '
+          'errors that come while it plays are only seen after that, with game_errors.')
+
+
+def paused():
+    """True when the open game waits: Windows gave the front to another program, or the pause menu is open"""
+    code = 'global bPaused\nput "paused:" && (bPaused is true)'
+    try:
+        return 'paused: true' in Client(PORT + 1).request('POST', '/run?in=server', code, timeout=6)[1]
+    except NotRunning:
+        return False
 
 
 # ------------------------------------------------------------------ the games
@@ -174,10 +186,32 @@ ERRORS = {}                  # file -> how long it was when the game was opened
 
 def error_files():
     out = [os.path.join(client.RUNTIME, 'livecode_errors.txt')]
-    local = value('$LOCALAPPDATA')
+    local = os.environ.get('LOCALAPPDATA') or value('$LOCALAPPDATA')      # value(): these tools run under WSL
     if local and not local.startswith('ERROR'):
         out.insert(0, win_to_local(local.replace('\\', '/')) + '/Vibecode3D/logs/game_errors.txt')
     return out
+
+
+def errors_from_here():
+    """what is in the files now is old: yesterday's errors would send a model after the wrong game"""
+    try:
+        for path in error_files():
+            ERRORS[path] = os.path.getsize(path) if os.path.isfile(path) else 0
+    except NotRunning:
+        pass
+
+
+def in_words(entry):
+    """game_errors.txt has the engine's numbers ('573,3,1,nosuchthing / ...'); the Library knows them in words"""
+    m = re.search(r'\d+,\d+,\d+,?.*$', entry, re.S)
+    if '\t' not in entry or not m:
+        return entry
+    lines = [x.strip().replace('"', '" & quote & "') for x in m.group(0).replace('\n', ' / ').split(' / ') if x.strip()]
+    try:
+        said = value('DevServer.ErrorText(%s)' % ' & return & '.join('"%s"' % x for x in lines))
+    except NotRunning:
+        return entry
+    return entry if said.startswith('ERROR') or not said else entry[:m.start()].replace('\t', ' ') + '\n' + said
 
 
 def new_errors():
@@ -192,7 +226,7 @@ def new_errors():
             continue
         for entry in re.split(r'\n(?=====? )', text):
             if entry.strip() and 'dev server started' not in entry:
-                found.append(entry.strip())
+                found.append(in_words(entry.strip()))
     return '\n\n'.join(found)[-MOST // 2:]
 
 
@@ -204,7 +238,9 @@ def t_status(_):
     said = 'The Vibecode3D Library is there, on port %d.' % PORT if text.startswith('OK') else text
     if not now:
         return said + ' No game is open that you can reach. open_game opens one.'
-    return said + ' Open now: %s.' % (now[5:] if now.startswith('Play ') else now + ' (a tool or editor, not a game)')
+    if now.startswith('Play '):
+        return said + ' Open now: %s.' % now[5:] + (PAUSED if paused() else ' It plays.')
+    return said + ' Open now: %s.' % (now + ' (a tool or editor, not a game)')
 
 
 def t_list(_):
@@ -221,8 +257,7 @@ def t_open(a):
         raise Refused('%s is open now, and only one at a time can be reached. %s' % (
             now[5:] if now.startswith('Play ') else now,
             'Call close_game, then open_game again.' if now.startswith('Play ') else 'Ask the user to close it.'))
-    for path in error_files():
-        ERRORS[path] = os.path.getsize(path) if os.path.isfile(path) else 0
+    errors_from_here()
     said = value('VL.PlayNamed("%s")' % (os.path.basename(g['folder']) if g['mine'] else g['name']).replace('"', ''))
     if not said.startswith('Started'):
         return 'It did not start. Vibecode3D says: ' + said
@@ -232,7 +267,7 @@ def t_open(a):
         if opened():
             time.sleep(2)               # its first second of play, for errors
             wrong = new_errors()
-            return '%s is open.%s' % (g['name'], ' But it has errors:\n' + wrong if wrong else ' No errors so far.')
+            return '%s is open.%s' % (g['name'], ' But it has errors:\n' + wrong if wrong else PAUSED if paused() else ' It plays, no errors so far.')
     return 'Vibecode3D started %s, but it does not answer after 40 seconds. %s' % (g['name'], new_errors() or 'No error is written down.')
 
 
@@ -254,7 +289,7 @@ def t_close(_):
 
 
 def t_errors(_):
-    return new_errors() or 'No errors.'
+    return new_errors() or 'No errors.' + (PAUSED if opened() and paused() else '')
 
 
 def t_look(_):
@@ -268,7 +303,7 @@ def t_look(_):
         return 'No picture: ' + text
     with open(path, 'rb') as f:
         data = f.read()
-    return [{'type': 'text', 'text': 'A picture of %s.' % opened()},
+    return [{'type': 'text', 'text': 'A picture of %s.%s' % (opened(), PAUSED if paused() else '')},
             {'type': 'image', 'data': base64.b64encode(data).decode('ascii'), 'mimeType': 'image/png'}]
 
 
@@ -293,13 +328,7 @@ def t_read(a):
 
 
 def t_guide(a):
-    try:
-        text = read_text(KIT)
-    except OSError:
-        raise Refused('The guide is not in this install. Read a short game instead: read_game with "Simple Test1".')
-    # its part on making a game speaks of tools that only its makers have
-    text = re.sub(r'(?s)## Making a new game.*?(?=## Skeleton)', '', text)
-    return page(text, a.get('from_line'), 'How a game is written')
+    return page(read_text(GUIDE), a.get('from_line'), 'How a game is written')
 
 
 def t_copy(a):
@@ -384,7 +413,7 @@ TOOLS = [
     ('change_game', t_change, "Change one of the user's own games: old_text is replaced by new_text.",
      schema(dict(NAME, old_text=dict(S, description='text from read_game, letter for letter, once in the script'),
                  new_text=S), ['name', 'old_text', 'new_text'])),
-    ('game_guide', t_guide, 'How a game script is written (xTalk). Read it before write_game.', schema(LINE)),
+    ('game_guide', t_guide, 'How a game script is written (xTalk), with an example that runs. Always read it before write_game; other games are long, do not read them for this.', schema(LINE)),
     ('write_game', t_write, "Write a whole game script: a new game, or all of one of the user's own.",
      schema(dict(NAME, script=dict(S, description='the whole script')), ['name', 'script'])),
 ]
@@ -418,6 +447,7 @@ def main(argv=None):
         for name in ('status', 'list_games'):
             print(call_tool(TOOLS, name, {})[0][0]['text'])
         return
+    errors_from_here()
     serve(TOOLS + ([CODE] if '--code' in argv else []), 'vibecode3d', INSTRUCTIONS)
 
 

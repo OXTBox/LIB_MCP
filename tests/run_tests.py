@@ -30,7 +30,51 @@ def kinds(text):
     return [k for _, _, k, _ in lint.lint_text(text)]
 
 
+def vibecode3d_tools():
+    """the tools for an installed Vibecode3D, with a stand-in for the Library: names, what is refused, what is written"""
+    import json
+    import tempfile
+    from lib_mcp import vibecode3d_mcp as v
+    from lib_mcp.mcp_server import call_tool
+    with tempfile.TemporaryDirectory() as root:
+        mine, lib = os.path.join(root, 'mine'), os.path.join(root, 'lib')
+        for folder, name in ((mine + '/MyGame', 'My Game'), (lib + '/common/Simple Test1', 'Simple Test1')):
+            os.makedirs(folder)
+            v.write_text(folder + '/game.txt', 'name\t%s\nscript\tVibecode3D_Play_X.livecodescript\n' % name)
+            v.write_text(folder + '/Vibecode3D_Play_X.livecodescript', 'on Game.OnStart\n  put "cyan" into x\nend Game.OnStart\n')
+        says = {'VL.MineFolder()': mine, 'VL.Libraries()': lib}
+        keep = v.library, v.opened
+        v.library = lambda route, body=None, **k: (says.get(body, '') if route == '/eval'
+                                                   else 'COMPILE ERROR' if 'BAD' in body else 'COMPILES OK')
+        v.opened = lambda: None
+
+        def tool(name, **a):
+            content, err = call_tool(v.TOOLS, name, a['a'])
+            return err, content[0]['text']
+        shipped = lib + '/common/Simple Test1/Vibecode3D_Play_X.livecodescript'
+        before = v.read_text(shipped)
+        check('tools: simpletest1 is Simple Test1', not tool('read_game', a={'name': 'simpletest1'})[0])
+        check('tools: a shipped game is not changed',
+              tool('change_game', a={'name': 'simpletest1', 'old_text': 'cyan', 'new_text': 'red'})[0]
+              and tool('write_game', a={'name': 'Simple Test1', 'script': before})[0] and v.read_text(shipped) == before)
+        check('tools: copy, then change', not tool('copy_game', a={'name': 'simpletest1', 'new_name': 'Red "Cube"'})[0]
+              and not tool('change_game', a={'name': 'red cube', 'old_text': 'cyan', 'new_text': 'red'})[0]
+              and '"red"' in v.read_text(mine + '/RedCube/Vibecode3D_Play_RedCube.livecodescript'))
+        check('tools: the script before is kept', any(n.startswith('before_') for n in os.listdir(mine + '/RedCube')))
+        own = mine + '/MyGame/Vibecode3D_Play_X.livecodescript'
+        now = v.read_text(own)
+        check('tools: what does not compile is not saved',
+              tool('change_game', a={'name': 'my game', 'old_text': 'cyan', 'new_text': 'BAD'})[0] and v.read_text(own) == now)
+        check('tools: old_text must be there once', tool('change_game', a={'name': 'my game', 'old_text': 'Game', 'new_text': 'x'})[0])
+        tool('write_game', a={'name': '../../evil', 'script': 'on Game.OnStart\nend Game.OnStart'})
+        check('tools: a name never leaves the games folder', sorted(os.listdir(mine)) == ['MyGame', 'RedCube', 'evil']
+              and sorted(os.listdir(root)) == ['lib', 'mine'])
+        check('tools: the entry for LM Studio is JSON', 'vibecode3d' in json.loads('{%s}' % v.setup_entry()))
+        v.library, v.opened = keep
+
+
 def main():
+    vibecode3d_tools()
     check('a clean handler has no problems', kinds('on mouseUp\n  put 1 into x\nend mouseUp\n') == [])
     check('empty-put: a put with no into', 'empty-put' in kinds('on mouseUp\n  put x\nend mouseUp\n'))
     check('a put into a variable is not empty-put', 'empty-put' not in kinds('on m\n  put "into" into x\nend m\n'))
