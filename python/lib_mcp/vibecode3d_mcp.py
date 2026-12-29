@@ -161,6 +161,64 @@ def compiles(script):
     return None if said.startswith('COMPILES OK') else said.strip()
 
 
+# What a small model gets wrong with shapes, and the compiler does not see (Qwen3 4B on the owner's laptop, 29 Dec 2026)
+SHAPES = {'Sphere': 'radius, rings, sides', 'Box': 'width, height, depth', 'Pyramid': 'sides, radius, height',
+          'Prism': 'sides, radius, height', 'Grid': 'columns, rows, spacing'}
+SHAPE_LINE = ('Shapes: ' + ', '.join('Mesh.%s(%s)' % x for x in SHAPES.items()) + '. A round ball: Mesh.Sphere(80, 8, 12). '
+              'Sizes: a Box 160 wide is as big as a Sphere with radius 80. There are no other ready-made shapes and no files of them.')
+MANY = 40                   # rings, sides, columns: more draws thousands of lines, and the game stands still
+
+
+def shape_calls(script):
+    """[(shape, [its parts], the call as written)], comments left out"""
+    script = re.sub(r'(?m)(^|\s)(--|#|//).*$', '', script)
+    out = []
+    for m in re.finditer(r'(?i)\bMesh\.(%s)\s*\(' % '|'.join(SHAPES), script):
+        parts, deep, i = [''], 1, m.end()
+        while i < len(script):
+            c = script[i]
+            deep += (c == '(') - (c == ')')
+            if not deep:
+                break
+            if c == ',' and deep == 1:
+                parts.append('')
+            else:
+                parts[-1] += c
+            i += 1
+        out.append((m.group(1).capitalize(), [x.strip() for x in parts], script[m.start():i + 1]))
+    return out
+
+
+def bad_shapes(script):
+    """what would draw wrong, or so much that the game stands still"""
+    known = dict((k.lower(), v) for k, v in re.findall(r'(?mi)^\s*constant\s+(\w+)\s*=\s*([\d.]+)', script))
+    wrong = []
+    for shape, parts, call in shape_calls(script):
+        if len(parts) != 3 or not all(parts):
+            wrong.append('%s: Mesh.%s needs three parts: (%s).' % (call, shape, SHAPES[shape]))
+            continue
+        for what, part in zip(SHAPES[shape].split(', '), parts):
+            number = known.get(part.lower(), part)
+            if what in ('rings', 'sides', 'columns', 'rows') and re.fullmatch(r'[\d.]+', number) and float(number) > MANY:
+                wrong.append('%s: %s %s is far too many, the game would stand still. Take 6 to 16.' % (call, number, what))
+    return wrong
+
+
+def not_drawn(script):
+    """a warning: things spawned from a mesh that nothing defines. Names put together while it runs are left alone"""
+    code = re.sub(r'(?m)(^|\s)(--|#|//).*$', '', script)
+    made = re.findall(r'(?i)Mesh\.Define\s+([^\n]*)', code)
+    names = [re.match(r'"([^"]*)"\s*,', x) for x in made]
+    if not all(names):
+        return ''
+    names = [x.group(1).lower() for x in names]
+    gone = sorted(set(x for x in re.findall(r'(?i)Entity\.Spawn\s*\(\s*"([^"]*)"\s*,', code) if x.lower() not in names))
+    if not gone or not names:
+        return ''
+    return (' BUT nothing would be seen of %s: Entity.Spawn uses that name, and no Mesh.Define makes it. '
+            'The names must be the same. Call change_game again for that.' % ', '.join('"%s"' % x for x in gone))
+
+
 def new_place(name):
     """(title, key, folder) for a new game; the key is letters and digits"""
     title = re.sub(r'[^A-Za-z0-9 _-]', '', str(name)).strip()[:40]
@@ -267,8 +325,10 @@ def t_open(a):
         if opened():
             time.sleep(2)               # its first second of play, for errors
             wrong = new_errors()
-            return '%s is open.%s' % (g['name'], ' But it has errors:\n' + wrong if wrong else PAUSED if paused() else ' It plays, no errors so far.')
-    return 'Vibecode3D started %s, but it does not answer after 40 seconds. %s' % (g['name'], new_errors() or 'No error is written down.')
+            return '%s is open.%s' % (g['name'], ' But it has errors:\n' + wrong if wrong else PAUSED if paused() else ' It plays, no errors so far. '
+                                       'You have not seen it: ask the user if it looks right.')
+    return ('Vibecode3D started %s, but it does not answer after 40 seconds: it may draw far too many lines, or repeat something '
+            'without an end. Ask the user to close it. %s' % (g['name'], new_errors() or 'No error is written down.'))
 
 
 def t_close(_):
@@ -324,7 +384,8 @@ def page(text, first, what):
 
 def t_read(a):
     g = find(a['name'])
-    return page(read_text(script_file(g)), a.get('from_line'), 'The script of ' + g['name'])
+    text = page(read_text(script_file(g)), a.get('from_line'), 'The script of ' + g['name'])
+    return text + '\n\n' + SHAPE_LINE if g['mine'] else text + '\n\nThis one came with Vibecode3D: copy_game first, then change the copy.'
 
 
 def t_guide(a):
@@ -349,11 +410,17 @@ def t_copy(a):
 
 def save(g, script):
     path = script_file(g)
+    old = bad_shapes(read_text(path))
+    shapes = [x for x in bad_shapes(script) if x not in old]
+    if shapes:
+        raise Refused('Not saved. ' + ' '.join(shapes) + ' ' + SHAPE_LINE)
     wrong = compiles(script)
     if wrong:
         raise Refused('Not saved, the script would not compile. Nothing was changed.\n' + wrong)
     shutil.copy2(path, os.path.join(g['folder'], 'before_%s.txt' % time.strftime('%Y%m%d_%H%M%S')))
     write_text(path, script)
+    if not_drawn(script):
+        return 'Saved, it compiles.' + not_drawn(script)
     now = opened()
     return 'Saved, it compiles. ' + ('Call close_game, then open_game, to see it.' if now and now.startswith('Play ')
                                      else 'Call open_game to see it.')
@@ -379,6 +446,8 @@ def t_write(a):
     if any(g['mine'] and plain(g['name']) == plain(name) for g in games()):
         return save(find(name, only_mine=True), script)
     title, key, folder = new_place(name)
+    if bad_shapes(script):
+        raise Refused('Not saved. ' + ' '.join(bad_shapes(script)) + ' ' + SHAPE_LINE)
     wrong = compiles(script)
     if wrong:
         raise Refused('Not saved, the script does not compile.\n' + wrong)
@@ -386,7 +455,7 @@ def t_write(a):
     file = 'Vibecode3D_Play_%s.livecodescript' % key
     write_text(os.path.join(folder, file), script)
     write_text(os.path.join(folder, 'game.txt'), game_txt(title, file))
-    return 'Saved as "%s", it compiles. Call open_game to see it.' % title
+    return 'Saved as "%s", it compiles.%s' % (title, not_drawn(script) or ' Call open_game to see it.')
 
 
 def t_code(a):

@@ -69,6 +69,18 @@ def vibecode3d_tools():
         tool('write_game', a={'name': '../../evil', 'script': 'on Game.OnStart\nend Game.OnStart'})
         check('tools: a name never leaves the games folder', sorted(os.listdir(mine)) == ['MyGame', 'RedCube', 'evil']
               and sorted(os.listdir(root)) == ['lib', 'mine'])
+        # what Qwen3 4B did on the owner's laptop, 29 Dec 2026: 160 rings, no rings, no parts at all, a mesh with another name
+        game = ('constant kCubeSize = 160 -- edge\non Game.OnStart\n  Mesh.Define "Cube.Box", Mesh.Box(kCubeSize, kCubeSize, kCubeSize)\n'
+                '  put Entity.Spawn("Cube.Box", 0, 0, 600, "cyan") into sKey\nend Game.OnStart')
+        tool('write_game', a={'name': 'Qwen', 'script': game})
+        box, sphere = 'Mesh.Define "Cube.Box", Mesh.Box(kCubeSize, kCubeSize, kCubeSize)', 'Mesh.Define "Ball", Mesh.Sphere(%s)'
+        for parts in ('kCubeSize, kCubeSize, kCubeSize', 'kCubeSize / 2', ''):
+            err, said = tool('change_game', a={'name': 'qwen', 'old_text': box, 'new_text': sphere % parts})
+            check('tools: Mesh.Sphere(%s) is refused, with what it needs' % parts, err and 'radius, rings, sides' in said, said)
+        err, said = tool('change_game', a={'name': 'qwen', 'old_text': box, 'new_text': sphere % 'kCubeSize / 2, 8, 12'})
+        check('tools: a mesh that nothing spawns is said', not err and '"Cube.Box"' in said, said)
+        err, said = tool('change_game', a={'name': 'qwen', 'old_text': 'Spawn("Cube.Box"', 'new_text': 'Spawn("Ball"'})
+        check('tools: ...and then it is right', not err and 'BUT' not in said, said)
         check('tools: the entry for LM Studio is JSON', 'vibecode3d' in json.loads('{%s}' % v.setup_entry()))
         v.library, v.opened = keep
 
